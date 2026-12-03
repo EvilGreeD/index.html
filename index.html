@@ -2,9 +2,11 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>📔 Ежедневник</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📔</text></svg>">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1877f2">
 <style>
   :root {
     --bg: #f0f2f5; --panel-bg: #ffffff; --panel-bg-alt: #fafafa; --text: #1c1e21;
@@ -14,6 +16,7 @@
     --secondary-text: #1c1e21; --notes-bg: #fffbe6; --notes-text: #8a6d00;
     --warn-bg: #fff3cd; --warn-text: #856404; --shadow: rgba(0,0,0,0.08);
     --shadow-modal: rgba(0,0,0,0.3);
+    --prio-high: #e41e3f; --prio-normal: #f0c419; --prio-low: #b0b3b8;
   }
   body.dark {
     --bg: #18191a; --panel-bg: #242526; --panel-bg-alt: #1e1f20; --text: #e4e6eb;
@@ -23,6 +26,7 @@
     --secondary-text: #e4e6eb; --notes-bg: #3a3520; --notes-text: #ffd84d;
     --warn-bg: #4a3a1a; --warn-text: #ffd84d; --shadow: rgba(0,0,0,0.4);
     --shadow-modal: rgba(0,0,0,0.6);
+    --prio-high: #ff8b9a; --prio-normal: #ffd84d; --prio-low: #6a6b6c;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -63,12 +67,15 @@
   }
   .day.today { border: 2px solid var(--accent); }
   .day.past { background: var(--panel-bg-alt); }
+  .day.drag-over { border: 2px dashed var(--accent) !important; background: var(--panel-bg-alt); }
   .day-header {
     display: flex; justify-content: space-between; align-items: baseline;
     margin-bottom: 8px; border-bottom: 1px solid var(--border); padding-bottom: 6px;
+    gap: 6px;
   }
   .day-name { font-weight: 600; font-size: 14px; text-transform: capitalize; }
   .day-date { font-size: 12px; color: var(--text-muted); }
+  .day-counter { font-size: 11px; color: var(--text-muted); font-weight: 400; margin-left: auto; }
   .day.today .day-name { color: var(--accent); }
   .month-cell {
     background: var(--panel-bg); border-radius: 8px; padding: 6px; min-height: 90px;
@@ -107,10 +114,15 @@
   }
   .tasks { flex: 1; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
   .task {
-    display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px;
+    display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px 6px 10px;
     background: var(--task-bg); border-radius: 6px; font-size: 13px;
-    word-break: break-word; transition: 0.15s;
+    word-break: break-word; transition: 0.15s; cursor: grab;
+    position: relative; border-left: 3px solid transparent;
   }
+  .task.prio-high { border-left-color: var(--prio-high); }
+  .task.prio-normal { border-left-color: var(--prio-normal); }
+  .task.prio-low { border-left-color: var(--prio-low); }
+  .task.dragging { opacity: 0.4; cursor: grabbing; }
   .task.done { opacity: 0.55; }
   .task.done .task-text { text-decoration: line-through; color: var(--text-muted); }
   .task.failed { background: var(--task-failed-bg); }
@@ -128,6 +140,16 @@
   .status-btn.on { opacity: 1; }
   .status-btn.done-on { color: #42b72a; }
   .status-btn.fail-on { color: #e41e3f; }
+  .prio-btn {
+    background: none; border: none; padding: 0; width: 16px; height: 16px;
+    font-size: 11px; line-height: 1; cursor: pointer; opacity: 0.55;
+    transition: 0.15s; border-radius: 50%; flex-shrink: 0; margin-top: 2px;
+    color: var(--text-muted);
+  }
+  .prio-btn:hover { opacity: 1; transform: scale(1.2); background: none; }
+  .prio-btn.prio-high { color: var(--prio-high); opacity: 1; }
+  .prio-btn.prio-normal { color: var(--prio-normal); opacity: 1; }
+  .prio-btn.prio-low { color: var(--prio-low); opacity: 1; }
   .task-remove {
     background: none; border: none; color: var(--text-muted); padding: 0 4px;
     font-size: 16px; cursor: pointer; line-height: 1; flex-shrink: 0;
@@ -328,6 +350,90 @@
     0%, 100% { opacity: 1; }
     50% { opacity: 0.3; }
   }
+  /* Undo-тост */
+  .undo-toast {
+    position: fixed; bottom: 80px; left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: #333; color: #fff; padding: 12px 20px; border-radius: 10px;
+    font-size: 14px; display: flex; align-items: center; gap: 16px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.3); opacity: 0;
+    transition: opacity 0.25s, transform 0.25s; z-index: 300; pointer-events: none;
+  }
+  .undo-toast.show {
+    opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto;
+  }
+  .undo-toast button {
+    background: none; border: 1px solid #fff; color: #fff;
+    padding: 4px 12px; border-radius: 6px; font-size: 13px; cursor: pointer;
+  }
+  .undo-toast button:hover { background: rgba(255,255,255,0.15); }
+  body.dark .undo-toast { background: #555; }
+  /* Модалка повторяющихся задач */
+  .modal-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: none;
+    align-items: center; justify-content: center; z-index: 210; padding: 15px;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal {
+    background: var(--panel-bg); color: var(--text); border-radius: 14px;
+    max-width: 520px; width: 100%; max-height: 88vh; display: flex; flex-direction: column;
+    box-shadow: 0 10px 40px var(--shadow-modal);
+  }
+  .modal-header {
+    padding: 16px 20px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .modal-header h2 { font-size: 18px; }
+  .modal-header .close-btn {
+    background: none; border: none; font-size: 22px; color: var(--text-muted);
+    padding: 4px 8px; cursor: pointer; line-height: 1;
+  }
+  .modal-header .close-btn:hover { color: #e41e3f; background: none; }
+  .modal-body { flex: 1; overflow-y: auto; padding: 16px 20px; }
+  .modal-footer {
+    padding: 12px 20px; border-top: 1px solid var(--border);
+    display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
+  }
+  .form-field { margin-bottom: 14px; }
+  .form-field label {
+    display: block; font-size: 13px; color: var(--text-muted);
+    margin-bottom: 6px; font-weight: 600;
+  }
+  .form-field input[type="text"],
+  .form-field input[type="date"] {
+    width: 100%; padding: 9px 10px; border: 1px solid var(--border-strong);
+    border-radius: 8px; font-size: 14px; background: var(--panel-bg); color: var(--text);
+    font-family: inherit;
+  }
+  .form-field input:focus { outline: none; border-color: var(--accent); }
+  .days-grid {
+    display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px;
+  }
+  .day-check {
+    display: flex; align-items: center; justify-content: center;
+    padding: 8px 0; border-radius: 8px; border: 1px solid var(--border-strong);
+    cursor: pointer; font-size: 13px; user-select: none; transition: 0.15s;
+    background: var(--panel-bg); color: var(--text);
+  }
+  .day-check input { display: none; }
+  .day-check.checked {
+    background: var(--accent); color: white; border-color: var(--accent);
+  }
+  .recurring-list { margin-top: 8px; }
+  .recurring-item {
+    display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px;
+    background: var(--task-bg); border-radius: 8px; margin-bottom: 8px;
+    border-left: 3px solid var(--accent); font-size: 13px;
+  }
+  .recurring-item-info { flex: 1; }
+  .recurring-item-text { font-weight: 600; margin-bottom: 2px; word-break: break-word; }
+  .recurring-item-meta { font-size: 11px; color: var(--text-muted); }
+  .recurring-item-del {
+    background: none; border: none; color: var(--text-muted); padding: 0 4px;
+    font-size: 16px; cursor: pointer; line-height: 1;
+  }
+  .recurring-item-del:hover { color: #e41e3f; background: none; }
+  .form-error { color: #e41e3f; font-size: 12px; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -339,10 +445,11 @@
     <button class="secondary" onclick="goToday()">Сегодня</button>
     <button class="secondary" id="btnNext" onclick="shiftPeriod(1)">→</button>
     <button class="secondary" id="viewToggle" onclick="toggleView()">📅 Месяц</button>
+    <button class="secondary" onclick="toggleRecurring()" title="Повторяющиеся задачи">🔁 Повтор</button>
     <span id="overdueBadge" class="overdue-badge hidden" onclick="showForgotten()">⚠️ <span id="overdueCount">0</span></span>
     <button class="icon-btn secondary" onclick="toggleSearch()" title="Поиск">🔍</button>
     <button class="icon-btn secondary" onclick="toggleStats()" title="Статистика">📊</button>
-    <button class="secondary notes-toggle-desktop" onclick="toggleNotes()" title="Заметки на месяц">📝</button>
+    <button class="secondary notes-toggle-desktop" onclick="toggleNotes()" title="Общие заметки">📝</button>
     <button class="icon-btn secondary" id="themeToggle" onclick="toggleTheme()" title="Тема">🌙</button>
     <button id="authBtn" class="auth-btn" onclick="handleAuth()">
       <span>🔑</span><span>Войти</span>
@@ -373,19 +480,19 @@
   <div class="month-view" id="monthView"></div>
 </div>
 
-<button class="fab-notes" onclick="toggleNotes()" title="Заметки на месяц">📝</button>
+<button class="fab-notes" onclick="toggleNotes()" title="Общие заметки">📝</button>
 <div class="overlay" id="overlay" onclick="closeAllPanels()"></div>
 
 <div class="side-panel" id="notesPanel">
   <div class="side-panel-header notes-panel-header">
-    <h2>📝 Заметки на месяц</h2>
+    <h2>📝 Заметки</h2>
     <button class="close-btn" onclick="toggleNotes()">×</button>
   </div>
   <div class="side-panel-body">
-    <div class="notes-panel-subtitle" id="notesMonthLabel"></div>
-    <textarea id="monthNotesInput" class="notes-month-input"
-      placeholder="Подсказки, идеи, важные напоминания на этот месяц…"></textarea>
-    <div class="notes-hint">Автосохранение • привязано к месяцу</div>
+    <div class="notes-panel-subtitle">Общие заметки — видны во всех месяцах</div>
+    <textarea id="notesInput" class="notes-month-input"
+      placeholder="Подсказки, идеи, важные напоминания…"></textarea>
+    <div class="notes-hint">Автосохранение • общие для всего ежедневника</div>
   </div>
 </div>
 
@@ -409,6 +516,40 @@
   </div>
 </div>
 
+<!-- Модалка повторяющихся задач -->
+<div class="modal-overlay" id="recurringOverlay">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>🔁 Повторяющиеся задачи</h2>
+      <button class="close-btn" onclick="toggleRecurring()">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-field">
+        <label>Текст задачи</label>
+        <input type="text" id="recText" placeholder="Например: Зарядка">
+      </div>
+      <div class="form-field">
+        <label>Дни недели</label>
+        <div class="days-grid" id="recDays"></div>
+      </div>
+      <div class="form-field">
+        <label>Дата начала</label>
+        <input type="date" id="recStart">
+      </div>
+      <div class="form-field">
+        <label>Дата окончания (необязательно)</label>
+        <input type="date" id="recEnd">
+      </div>
+      <div class="form-error" id="recError"></div>
+      <div class="recurring-list" id="recurringList"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="secondary" onclick="toggleRecurring()">Закрыть</button>
+      <button onclick="addRecurring()">Добавить</button>
+    </div>
+  </div>
+</div>
+
 <div class="forgotten-overlay" id="forgottenOverlay">
   <div class="forgotten-modal">
     <div class="forgotten-header">
@@ -423,6 +564,12 @@
   </div>
 </div>
 
+<!-- Undo-тост -->
+<div class="undo-toast" id="undoToast">
+  <span>Задача удалена</span>
+  <button onclick="undoDelete()">Отменить</button>
+</div>
+
 <!-- ====== FIREBASE SDK (module) ====== -->
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
@@ -431,7 +578,8 @@ import {
   onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 import {
-  getDatabase, ref, set, onValue
+  getDatabase, ref, set, onValue, enableLogging,
+  goOnline, goOffline
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 
 const firebaseConfig = {
@@ -453,7 +601,7 @@ const provider = new GoogleAuthProvider();
 window.__fb = {
   auth, db, provider,
   signInWithPopup, onAuthStateChanged, signOut,
-  ref, set, onValue
+  ref, set, onValue, goOnline, goOffline
 };
 window.__fbReady = true;
 window.dispatchEvent(new Event("fb-ready"));
@@ -467,12 +615,18 @@ const MONTHS = ["январь","февраль","март","апрель","ма�
 const MONTHS_SHORT = ["янв","фев","мар","апр","мая","июн","июл","авг","сен","окт","ноя","дек"];
 const MONTHS_GEN = ["января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря"];
 const DAYS = ["воскресенье","понедельник","вторник","среда","четверг","пятница","суббота"];
+const DAYS_SHORT = ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"];
 
 let data = loadData();
+if (migrateNotesToSingle()) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
 let weekOffset = 0;
 let monthOffset = 0;
 let viewMode = "week";
 let openPanel = null;
+let lastDeleted = null;
+let undoTimer = null;
 
 let fbAuth = null;
 let fbDb = null;
@@ -486,14 +640,41 @@ let pendingCloudSave = null;
 function loadData() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { days: {}, monthNotes: {}, settings: {} };
+    if (!raw) return { days: {}, notes: "", monthNotes: {}, recurring: [], settings: {} };
     const parsed = JSON.parse(raw);
     return {
       days: parsed.days || {},
+      notes: typeof parsed.notes === "string" ? parsed.notes : "",
       monthNotes: parsed.monthNotes || {},
+      recurring: Array.isArray(parsed.recurring) ? parsed.recurring : [],
       settings: parsed.settings || {}
     };
-  } catch { return { days: {}, monthNotes: {}, settings: {} }; }
+  } catch { return { days: {}, notes: "", monthNotes: {}, recurring: [], settings: {} }; }
+}
+function migrateNotesToSingle() {
+  if (data.settings && data.settings.notesMigrated) return false;
+  const monthNotes = data.monthNotes || {};
+  const keys = Object.keys(monthNotes).filter(k => (monthNotes[k] || "").trim() !== "");
+  if (data.notes && data.notes.trim() !== "") {
+    data.settings = data.settings || {};
+    data.settings.notesMigrated = true;
+    return true;
+  }
+  if (keys.length === 0) {
+    data.settings = data.settings || {};
+    data.settings.notesMigrated = true;
+    return true;
+  }
+  keys.sort();
+  const parts = keys.map(k => {
+    const [y, m] = k.split("-");
+    const title = `${MONTHS[+m - 1]} ${y}`;
+    return `— ${title} —\n${monthNotes[k]}`;
+  });
+  data.notes = parts.join("\n\n");
+  data.settings = data.settings || {};
+  data.settings.notesMigrated = true;
+  return true;
 }
 function saveDataLocal() { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
 function saveData() { saveDataLocal(); scheduleCloudSave(); }
@@ -568,18 +749,29 @@ function initFirebase() {
         if (cloudData) {
           data = {
             days: cloudData.days || {},
+            notes: typeof cloudData.notes === "string" ? cloudData.notes : "",
             monthNotes: cloudData.monthNotes || {},
+            recurring: Array.isArray(cloudData.recurring) ? cloudData.recurring : [],
             settings: cloudData.settings || {}
           };
         } else {
-          if (Object.keys(data.days).length > 0 || Object.keys(data.monthNotes).length > 0) {
+          if (Object.keys(data.days).length > 0 ||
+              (data.notes && data.notes.trim()) ||
+              data.recurring.length > 0) {
             window.__fb.set(cloudRef, data);
           }
+        }
+
+        // Миграция заметок и в облаке тоже
+        if (migrateNotesToSingle()) {
+          window.__fb.set(cloudRef, JSON.parse(JSON.stringify(data)))
+            .catch(err => console.warn("Не удалось сохранить миграцию заметок:", err));
         }
 
         saveDataLocal();
         render();
         maybeShowReminder();
+        maybeMonthlyBackup();
         setSyncStatus("online", "Синхронизировано");
         isSyncingFromCloud = false;
       }, (err) => {
@@ -590,6 +782,7 @@ function initFirebase() {
       cloudRef = null;
       setSyncStatus("hidden");
       data = loadData();
+      if (migrateNotesToSingle()) saveDataLocal();
       render();
     }
   });
@@ -610,11 +803,44 @@ function scheduleCloudSave() {
   }, 400);
 }
 
+// ===== Автобэкап по окончании месяца (последние 3) =====
+function maybeMonthlyBackup() {
+  if (!currentUser || !cloudRef) return;
+  const now = new Date();
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  if (data.settings && data.settings.lastBackupMonth === currentMonth) return;
+
+  const backupRef = window.__fb.ref(fbDb, `users/${currentUser.uid}/backups/${currentMonth}`);
+  window.__fb.set(backupRef, JSON.parse(JSON.stringify({
+    days: data.days,
+    notes: data.notes,
+    recurring: data.recurring,
+    createdAt: Date.now()
+  }))).then(() => {
+    data.settings = data.settings || {};
+    data.settings.lastBackupMonth = currentMonth;
+    saveDataLocal();
+    scheduleCloudSave();
+    cleanupOldBackups();
+  }).catch(err => console.warn("Бэкап не удался:", err));
+}
+function cleanupOldBackups() {
+  if (!currentUser) return;
+  const backupsRef = window.__fb.ref(fbDb, `users/${currentUser.uid}/backups`);
+  // Простое чтение списка и удаление лишних (оставляем 3 самых новых)
+  window.__fb.onValue(backupsRef, (snap) => {
+    const val = snap.val() || {};
+    const keys = Object.keys(val).sort();
+    if (keys.length <= 3) return;
+    const toDelete = keys.slice(0, keys.length - 3);
+    toDelete.forEach(k => {
+      window.__fb.set(window.__fb.ref(fbDb, `users/${currentUser.uid}/backups/${k}`), null);
+    });
+  });
+}
+
 function dateKey(d) {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-}
-function monthKey(d) {
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
 }
 function getMonday(offset) {
   const now = new Date();
@@ -635,14 +861,27 @@ function getDay(key) {
   if (!data.days[key].tasks) data.days[key].tasks = [];
   data.days[key].tasks.forEach(t => {
     if (!t.status) t.status = t.done ? "done" : "active";
+    if (!t.priority) t.priority = "normal";
     delete t.done;
   });
   return data.days[key];
 }
+
+// Приоритет: сортировка задач дня
+const PRIORITY_ORDER = { high: 0, normal: 1, low: 2 };
+function sortTasks(day) {
+  day.tasks.sort((a, b) => {
+    const pa = PRIORITY_ORDER[a.priority || "normal"] ?? 1;
+    const pb = PRIORITY_ORDER[b.priority || "normal"] ?? 1;
+    return pa - pb;
+  });
+}
+
 function addTask(key, text) {
   text = text.trim();
   if (!text) return;
-  getDay(key).tasks.push({ text, status: "active" });
+  getDay(key).tasks.push({ text, status: "active", priority: "normal" });
+  sortTasks(getDay(key));
   saveData(); render();
 }
 function setStatus(key, idx, status) {
@@ -651,8 +890,47 @@ function setStatus(key, idx, status) {
   saveData(); render(); updateOverdueBadge();
   if (openPanel === "stats") renderStats();
 }
+function setPriority(key, idx) {
+  const t = getDay(key).tasks[idx];
+  const order = ["high", "normal", "low"];
+  const cur = t.priority || "normal";
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  t.priority = next;
+  sortTasks(getDay(key));
+  saveData(); render();
+}
 function removeTask(key, idx) {
+  const task = getDay(key).tasks[idx];
+  if (!task) return;
+  lastDeleted = {
+    dateKey: key,
+    task: JSON.parse(JSON.stringify(task)),
+    index: idx
+  };
   getDay(key).tasks.splice(idx, 1);
+  saveData(); render(); updateOverdueBadge();
+  if (openPanel === "stats") renderStats();
+  showUndoToast();
+}
+function showUndoToast() {
+  const toast = document.getElementById("undoToast");
+  if (!toast) return;
+  toast.classList.add("show");
+  if (undoTimer) clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => {
+    toast.classList.remove("show");
+    lastDeleted = null;
+  }, 6000);
+}
+function undoDelete() {
+  if (!lastDeleted) return;
+  const { dateKey, task, index } = lastDeleted;
+  const day = getDay(dateKey);
+  const insertAt = Math.min(index, day.tasks.length);
+  day.tasks.splice(insertAt, 0, task);
+  lastDeleted = null;
+  if (undoTimer) clearTimeout(undoTimer);
+  document.getElementById("undoToast").classList.remove("show");
   saveData(); render(); updateOverdueBadge();
   if (openPanel === "stats") renderStats();
 }
@@ -680,12 +958,10 @@ function shiftPeriod(delta) {
   if (viewMode === "week") weekOffset += delta;
   else monthOffset += delta;
   render();
-  if (openPanel === "notes") syncNotesMonth();
 }
 function goToday() {
   weekOffset = 0; monthOffset = 0;
   render();
-  if (openPanel === "notes") syncNotesMonth();
 }
 
 function closeAllPanels() {
@@ -703,10 +979,10 @@ function openPanelById(id, kind) {
   openPanel = kind;
 }
 function toggleNotes() {
-  if (openPanel === "notes") { saveMonthNotes(); closeAllPanels(); return; }
-  syncNotesMonth();
+  if (openPanel === "notes") { saveNotes(); closeAllPanels(); return; }
+  syncNotesText();
   openPanelById("notesPanel", "notes");
-  setTimeout(() => document.getElementById("monthNotesInput").focus(), 100);
+  setTimeout(() => document.getElementById("notesInput").focus(), 100);
 }
 function toggleStats() {
   if (openPanel === "stats") { closeAllPanels(); return; }
@@ -719,23 +995,141 @@ function toggleSearch() {
   setTimeout(() => document.getElementById("searchInput").focus(), 100);
 }
 
-let currentMonthKey = null;
-function openNotesForMonth(mKey, label) {
-  currentMonthKey = mKey;
-  document.getElementById("notesMonthLabel").textContent = "Месяц: " + label;
-  document.getElementById("monthNotesInput").value = data.monthNotes[mKey] || "";
-}
-function saveMonthNotes() {
-  if (!currentMonthKey) return;
-  data.monthNotes[currentMonthKey] = document.getElementById("monthNotesInput").value;
+function saveNotes() {
+  const el = document.getElementById("notesInput");
+  if (!el) return;
+  data.notes = el.value;
   saveData();
 }
-function syncNotesMonth() {
-  saveMonthNotes();
-  const monday = getMonday(weekOffset);
-  const mKey = monthKey(monday);
-  const label = `${MONTHS[monday.getMonth()]} ${monday.getFullYear()}`;
-  openNotesForMonth(mKey, label);
+function syncNotesText() {
+  const el = document.getElementById("notesInput");
+  if (!el) return;
+  el.value = data.notes || "";
+}
+
+// ===== Повторяющиеся задачи =====
+function toggleRecurring() {
+  const ov = document.getElementById("recurringOverlay");
+  if (ov.classList.contains("open")) {
+    ov.classList.remove("open");
+  } else {
+    initRecurringForm();
+    renderRecurringList();
+    ov.classList.add("open");
+  }
+}
+function initRecurringForm() {
+  document.getElementById("recText").value = "";
+  const startEl = document.getElementById("recStart");
+  const today = new Date();
+  startEl.value = dateKey(today);
+  document.getElementById("recEnd").value = "";
+  document.getElementById("recError").textContent = "";
+  const daysEl = document.getElementById("recDays");
+  daysEl.innerHTML = "";
+  DAYS_SHORT.forEach((label, i) => {
+    const dayIdx = i + 1; // 1 = Пн ... 7 = Вс
+    const lbl = document.createElement("label");
+    lbl.className = "day-check";
+    lbl.dataset.day = String(dayIdx);
+    lbl.innerHTML = `<input type="checkbox" value="${dayIdx}"><span>${label}</span>`;
+    lbl.addEventListener("click", (e) => {
+      e.preventDefault();
+      lbl.classList.toggle("checked");
+      const cb = lbl.querySelector("input");
+      cb.checked = lbl.classList.contains("checked");
+    });
+    daysEl.appendChild(lbl);
+  });
+}
+function addRecurring() {
+  const text = document.getElementById("recText").value.trim();
+  const start = document.getElementById("recStart").value;
+  const end = document.getElementById("recEnd").value;
+  const errEl = document.getElementById("recError");
+  const days = [...document.querySelectorAll("#recDays .day-check.checked")]
+    .map(el => parseInt(el.dataset.day, 10));
+  errEl.textContent = "";
+  if (!text) { errEl.textContent = "Введите текст задачи"; return; }
+  if (days.length === 0) { errEl.textContent = "Выберите хотя бы один день недели"; return; }
+  if (!start) { errEl.textContent = "Укажите дату начала"; return; }
+  if (end && end < start) { errEl.textContent = "Дата окончания раньше даты начала"; return; }
+  const item = {
+    id: "rec_" + Date.now() + "_" + Math.random().toString(36).slice(2,6),
+    text, days, startDate: start, endDate: end || null
+  };
+  data.recurring.push(item);
+  saveData();
+  renderRecurringList();
+  document.getElementById("recText").value = "";
+  document.querySelectorAll("#recDays .day-check").forEach(el => {
+    el.classList.remove("checked");
+    el.querySelector("input").checked = false;
+  });
+  render();
+}
+function renderRecurringList() {
+  const list = document.getElementById("recurringList");
+  list.innerHTML = "";
+  if (data.recurring.length === 0) {
+    list.innerHTML = '<div class="form-error" style="color:var(--text-muted)">Пока нет повторяющихся задач</div>';
+    return;
+  }
+  data.recurring.forEach((item, idx) => {
+    const el = document.createElement("div");
+    el.className = "recurring-item";
+    const daysStr = item.days.map(d => DAYS_SHORT[d-1]).join(", ");
+    const rangeStr = item.endDate ? `${item.startDate} → ${item.endDate}` : `с ${item.startDate}`;
+    el.innerHTML = `
+      <div class="recurring-item-info">
+        <div class="recurring-item-text">${escapeHtml(item.text)}</div>
+        <div class="recurring-item-meta">${daysStr} • ${rangeStr}</div>
+      </div>
+    `;
+    const del = document.createElement("button");
+    del.className = "recurring-item-del";
+    del.textContent = "×";
+    del.title = "Удалить";
+    del.onclick = () => {
+      if (!confirm("Удалить повторяющуюся задачу?")) return;
+      data.recurring.splice(idx, 1);
+      saveData(); renderRecurringList(); render();
+    };
+    el.appendChild(del);
+    list.appendChild(el);
+  });
+}
+// Проверка: попадает ли дата в повтор
+function isRecurringForDate(rec, d) {
+  const key = dateKey(d);
+  if (key < rec.startDate) return false;
+  if (rec.endDate && key > rec.endDate) return false;
+  const dow = d.getDay() || 7; // 1=Пн ... 7=Вс
+  return rec.days.includes(dow);
+}
+// Виртуальные задачи для дня (не сохранены в days)
+function getVirtualTasksForDate(d) {
+  const result = [];
+  const key = dateKey(d);
+  const day = data.days[key];
+  const existing = day ? day.tasks.map(t => t.text) : [];
+  for (const rec of data.recurring) {
+    if (!isRecurringForDate(rec, d)) continue;
+    if (existing.includes(rec.text)) continue; // уже отмечена как реальная
+    result.push({ text: rec.text, status: "active", priority: "normal", __recurringId: rec.id });
+  }
+  return result;
+}
+// Превратить виртуальную в реальную (при отметке статуса)
+function materializeVirtual(key, idx) {
+  const d = new Date(key + "T00:00:00");
+  const virtuals = getVirtualTasksForDate(d);
+  const v = virtuals[idx];
+  if (!v) return;
+  const day = getDay(key);
+  day.tasks.push({ text: v.text, status: "active", priority: "normal" });
+  sortTasks(day);
+  saveData();
 }
 
 function renderStats() {
@@ -860,7 +1254,6 @@ function jumpToDate(dateKey) {
   weekOffset = Math.round(diffDays / 7);
   monthOffset = (d.getFullYear() - now.getFullYear()) * 12 + (d.getMonth() - now.getMonth());
   render();
-  if (openPanel === "notes") syncNotesMonth();
 }
 
 function getForgottenTasks() {
@@ -976,17 +1369,61 @@ function buildDayCell(d, todayKey) {
   const isPast = key < todayKey;
   const dayEl = document.createElement("div");
   dayEl.className = "day" + (isToday ? " today" : "") + (isPast ? " past" : "");
+  dayEl.dataset.dateKey = key;
+
+  // Реальные задачи + виртуальные повторяющиеся
+  sortTasks(day);
+  const virtuals = getVirtualTasksForDate(d);
+  const allTasks = [...day.tasks, ...virtuals];
+  sortTasks({ tasks: allTasks });
+
+  const total = allTasks.length;
+  const done = allTasks.filter(t => t.status === "done").length;
+
   const header = document.createElement("div");
   header.className = "day-header";
   header.innerHTML = `
     <span class="day-name">${DAYS[d.getDay()]}</span>
     <span class="day-date">${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}</span>
+    ${total > 0 ? `<span class="day-counter">${done}/${total}</span>` : ""}
   `;
   dayEl.appendChild(header);
+
   const tasksEl = document.createElement("div");
   tasksEl.className = "tasks";
-  day.tasks.forEach((task, idx) => tasksEl.appendChild(buildTaskEl(task, key, idx)));
+  allTasks.forEach((task, idx) => {
+    if (task.__recurringId) {
+      tasksEl.appendChild(buildVirtualTaskEl(task, key, idx, virtuals));
+    } else {
+      const realIdx = day.tasks.indexOf(task);
+      tasksEl.appendChild(buildTaskEl(task, key, realIdx));
+    }
+  });
   dayEl.appendChild(tasksEl);
+
+  dayEl.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dayEl.classList.add("drag-over");
+  });
+  dayEl.addEventListener("dragleave", () => {
+    dayEl.classList.remove("drag-over");
+  });
+  dayEl.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dayEl.classList.remove("drag-over");
+    const fromKey = e.dataTransfer.getData("text/plain");
+    const fromIdx = parseInt(e.dataTransfer.getData("task-index"), 10);
+    if (!fromKey || isNaN(fromIdx) || fromKey === key) return;
+    const fromDay = getDay(fromKey);
+    const task = fromDay.tasks[fromIdx];
+    if (!task) return;
+    fromDay.tasks.splice(fromIdx, 1);
+    getDay(key).tasks.push(task);
+    sortTasks(getDay(key));
+    saveData(); render(); updateOverdueBadge();
+    if (openPanel === "stats") renderStats();
+  });
+
   const addEl = document.createElement("div");
   addEl.className = "add-task";
   const inp = document.createElement("input");
@@ -1002,8 +1439,34 @@ function buildDayCell(d, todayKey) {
 }
 function buildTaskEl(task, key, idx) {
   const status = task.status || "active";
+  const prio = task.priority || "normal";
   const taskEl = document.createElement("div");
-  taskEl.className = "task" + (status === "done" ? " done" : "") + (status === "failed" ? " failed" : "");
+  taskEl.className = "task prio-" + prio +
+    (status === "done" ? " done" : "") +
+    (status === "failed" ? " failed" : "");
+  taskEl.draggable = true;
+  taskEl.dataset.index = idx;
+  taskEl.dataset.dateKey = key;
+
+  taskEl.addEventListener("dragstart", (e) => {
+    e.dataTransfer.setData("text/plain", key);
+    e.dataTransfer.setData("task-index", String(idx));
+    e.dataTransfer.effectAllowed = "move";
+    setTimeout(() => taskEl.classList.add("dragging"), 0);
+  });
+  taskEl.addEventListener("dragend", () => {
+    taskEl.classList.remove("dragging");
+    document.querySelectorAll(".day.drag-over").forEach(el => el.classList.remove("drag-over"));
+  });
+
+  // Кнопка приоритета
+  const prioBtn = document.createElement("button");
+  prioBtn.className = "prio-btn prio-" + prio;
+  prioBtn.textContent = "●";
+  prioBtn.title = "Приоритет: " + (prio === "high" ? "важно" : prio === "normal" ? "обычно" : "низкий");
+  prioBtn.onclick = (e) => { e.stopPropagation(); setPriority(key, idx); };
+  prioBtn.addEventListener("dragstart", (e) => e.preventDefault());
+
   const statusBtns = document.createElement("div");
   statusBtns.className = "status-btns";
   const doneBtn = document.createElement("button");
@@ -1017,15 +1480,51 @@ function buildTaskEl(task, key, idx) {
   failBtn.title = "Провалено";
   failBtn.onclick = () => setStatus(key, idx, "failed");
   statusBtns.append(doneBtn, failBtn);
+
   const span = document.createElement("span");
   span.className = "task-text";
   span.textContent = task.text;
+
   const del = document.createElement("button");
   del.className = "task-remove";
   del.textContent = "×";
   del.title = "Удалить";
   del.onclick = () => removeTask(key, idx);
-  taskEl.append(statusBtns, span, del);
+
+  taskEl.append(prioBtn, statusBtns, span, del);
+  return taskEl;
+}
+function buildVirtualTaskEl(task, key, vIdx, virtuals) {
+  const taskEl = document.createElement("div");
+  taskEl.className = "task prio-normal";
+  taskEl.style.opacity = "0.85";
+  taskEl.title = "Повторяющаяся задача";
+
+  const recurIcon = document.createElement("span");
+  recurIcon.textContent = "🔁";
+  recurIcon.style.fontSize = "11px";
+  recurIcon.style.opacity = "0.7";
+  recurIcon.style.flexShrink = "0";
+
+  const span = document.createElement("span");
+  span.className = "task-text";
+  span.textContent = task.text;
+
+  const doneBtn = document.createElement("button");
+  doneBtn.className = "status-btn";
+  doneBtn.textContent = "✅";
+  doneBtn.title = "Выполнено (создаст реальную задачу)";
+  doneBtn.onclick = () => {
+    materializeVirtual(key, vIdx);
+    // После материализации найдём реальную задачу и поставим done
+    const day = getDay(key);
+    const last = day.tasks[day.tasks.length - 1];
+    if (last && last.text === task.text) last.status = "done";
+    sortTasks(day);
+    saveData(); render(); updateOverdueBadge();
+  };
+
+  taskEl.append(recurIcon, span, doneBtn);
   return taskEl;
 }
 function renderMonth() {
@@ -1051,13 +1550,15 @@ function renderMonth() {
     const isOtherMonth = d.getMonth() !== month;
     const cell = document.createElement("div");
     cell.className = "month-cell" + (isToday ? " today" : "") + (isOtherMonth ? " other-month" : "");
-    const doneC = day.tasks.filter(t => t.status === "done").length;
-    const failC = day.tasks.filter(t => t.status === "failed").length;
+    const virtuals = getVirtualTasksForDate(d);
+    const allTasks = [...day.tasks, ...virtuals];
+    const doneC = allTasks.filter(t => t.status === "done").length;
+    const failC = allTasks.filter(t => t.status === "failed").length;
     const head = document.createElement("div");
     head.className = "month-cell-header";
     head.innerHTML = `
       <span class="month-cell-date">${d.getDate()}</span>
-      ${day.tasks.length > 0 ? `<span class="month-cell-counts">
+      ${allTasks.length > 0 ? `<span class="month-cell-counts">
         ${doneC ? `<span class="c-done">${doneC}✓</span>` : ""}
         ${failC ? `<span class="c-failed">${failC}✗</span>` : ""}
       </span>` : ""}
@@ -1065,17 +1566,17 @@ function renderMonth() {
     cell.appendChild(head);
     const tasksWrap = document.createElement("div");
     tasksWrap.className = "month-cell-tasks";
-    day.tasks.slice(0, 3).forEach(t => {
+    allTasks.slice(0, 3).forEach(t => {
       const line = document.createElement("div");
       line.className = "month-cell-task" + (t.status === "done" ? " done" : "") + (t.status === "failed" ? " failed" : "");
-      line.textContent = t.text;
+      line.textContent = (t.__recurringId ? "🔁 " : "") + t.text;
       line.title = t.text;
       tasksWrap.appendChild(line);
     });
-    if (day.tasks.length > 3) {
+    if (allTasks.length > 3) {
       const more = document.createElement("div");
       more.className = "month-cell-more";
-      more.textContent = `+${day.tasks.length - 3} ещё`;
+      more.textContent = `+${allTasks.length - 3} ещё`;
       tasksWrap.appendChild(more);
     }
     cell.appendChild(tasksWrap);
@@ -1107,7 +1608,9 @@ function importData(event) {
       if (confirm("Заменить текущие данные импортированными? (Отмена — объединить)")) {
         data = {
           days: imported.days || {},
+          notes: typeof imported.notes === "string" ? imported.notes : "",
           monthNotes: imported.monthNotes || {},
+          recurring: Array.isArray(imported.recurring) ? imported.recurring : [],
           settings: imported.settings || {}
         };
       } else {
@@ -1116,14 +1619,16 @@ function importData(event) {
           if (!data.days[key]) data.days[key] = { tasks: [] };
           data.days[key].tasks = data.days[key].tasks.concat(impDays[key].tasks || []);
         }
-        const impNotes = imported.monthNotes || {};
-        for (const key in impNotes) {
-          if (!data.monthNotes[key]) data.monthNotes[key] = impNotes[key];
-          else if (impNotes[key]) data.monthNotes[key] += "\n" + impNotes[key];
+        if (typeof imported.notes === "string" && imported.notes.trim()) {
+          data.notes = data.notes ? (data.notes + "\n\n" + imported.notes) : imported.notes;
+        }
+        if (Array.isArray(imported.recurring)) {
+          data.recurring = data.recurring.concat(imported.recurring);
         }
       }
+      migrateNotesToSingle();
       saveData(); render();
-      if (openPanel === "notes") syncNotesMonth();
+      if (openPanel === "notes") syncNotesText();
       if (openPanel === "stats") renderStats();
       alert("✅ Импорт завершён!");
     } catch {
@@ -1134,8 +1639,8 @@ function importData(event) {
   event.target.value = "";
 }
 
-document.getElementById("monthNotesInput").addEventListener("input", saveMonthNotes);
-window.addEventListener("beforeunload", saveMonthNotes);
+document.getElementById("notesInput").addEventListener("input", saveNotes);
+window.addEventListener("beforeunload", saveNotes);
 
 applyTheme();
 render();
@@ -1144,6 +1649,15 @@ window.addEventListener("fb-ready", initFirebase);
 if (window.__fbReady) initFirebase();
 
 setTimeout(maybeShowReminder, 1500);
+
+// ===== PWA: регистрация Service Worker =====
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(err => {
+      console.warn("SW не зарегистрирован:", err);
+    });
+  });
+}
 </script>
 </body>
 </html>
