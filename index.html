@@ -1008,6 +1008,25 @@ function syncNotesText() {
 }
 
 // ===== Повторяющиеся задачи =====
+  let editingRecurringId = null;
+
+function startEditRecurring(id) {
+  const rec = data.recurring.find(r => r.id === id);
+  if (!rec) return;
+  editingRecurringId = id;
+  document.getElementById("recText").value = rec.text;
+  document.getElementById("recStart").value = rec.startDate;
+  document.getElementById("recEnd").value = rec.endDate || "";
+  document.querySelectorAll("#recDays .day-check").forEach(el => {
+    const day = parseInt(el.dataset.day, 10);
+    const on = rec.days.includes(day);
+    el.classList.toggle("checked", on);
+    el.querySelector("input").checked = on;
+  });
+  const footerBtn = document.querySelector("#recurringOverlay .modal-footer button:last-child");
+  if (footerBtn) footerBtn.textContent = "Сохранить";
+  document.getElementById("recText").focus();
+}
 function toggleRecurring() {
   const ov = document.getElementById("recurringOverlay");
   if (ov.classList.contains("open")) {
@@ -1019,6 +1038,9 @@ function toggleRecurring() {
   }
 }
 function initRecurringForm() {
+  editingRecurringId = null;
+  const footerBtn = document.querySelector("#recurringOverlay .modal-footer button:last-child");
+  if (footerBtn) footerBtn.textContent = "Добавить";
   document.getElementById("recText").value = "";
   const startEl = document.getElementById("recStart");
   const today = new Date();
@@ -1054,11 +1076,25 @@ function addRecurring() {
   if (days.length === 0) { errEl.textContent = "Выберите хотя бы один день недели"; return; }
   if (!start) { errEl.textContent = "Укажите дату начала"; return; }
   if (end && end < start) { errEl.textContent = "Дата окончания раньше даты начала"; return; }
-  const item = {
-    id: "rec_" + Date.now() + "_" + Math.random().toString(36).slice(2,6),
-    text, days, startDate: start, endDate: end || null
-  };
-  data.recurring.push(item);
+
+  if (editingRecurringId) {
+    const rec = data.recurring.find(r => r.id === editingRecurringId);
+    if (rec) {
+      rec.text = text;
+      rec.days = days;
+      rec.startDate = start;
+      rec.endDate = end || null;
+    }
+    editingRecurringId = null;
+    const footerBtn = document.querySelector("#recurringOverlay .modal-footer button:last-child");
+    if (footerBtn) footerBtn.textContent = "Добавить";
+  } else {
+    const item = {
+      id: "rec_" + Date.now() + "_" + Math.random().toString(36).slice(2,6),
+      text, days, startDate: start, endDate: end || null
+    };
+    data.recurring.push(item);
+  }
   saveData();
   renderRecurringList();
   document.getElementById("recText").value = "";
@@ -1091,10 +1127,21 @@ function renderRecurringList() {
     del.textContent = "×";
     del.title = "Удалить";
     del.onclick = () => {
-      if (!confirm("Удалить повторяющуюся задачу?")) return;
-      data.recurring.splice(idx, 1);
-      saveData(); renderRecurringList(); render();
-    };
+  if (!confirm("Удалить повторяющуюся задачу?")) return;
+  const i = data.recurring.findIndex(r => r.id === item.id);
+  if (i === -1) return;
+  data.recurring.splice(i, 1);
+  saveData();
+  renderRecurringList();
+  render();
+};
+    const edit = document.createElement("button");
+    edit.className = "recurring-item-del";
+    edit.textContent = "✏️";
+    edit.title = "Редактировать";
+    edit.style.fontSize = "13px";
+    edit.onclick = () => startEditRecurring(item.id);
+    el.appendChild(edit);
     el.appendChild(del);
     list.appendChild(el);
   });
@@ -1112,10 +1159,12 @@ function getVirtualTasksForDate(d) {
   const result = [];
   const key = dateKey(d);
   const day = data.days[key];
-  const existing = day ? day.tasks.map(t => t.text) : [];
+  const existingIds = new Set(
+    (day ? day.tasks : []).map(t => t.recurringId).filter(Boolean)
+  );
   for (const rec of data.recurring) {
     if (!isRecurringForDate(rec, d)) continue;
-    if (existing.includes(rec.text)) continue; // уже отмечена как реальная
+    if (existingIds.has(rec.id)) continue;
     result.push({ text: rec.text, status: "active", priority: "normal", __recurringId: rec.id });
   }
   return result;
@@ -1125,11 +1174,13 @@ function materializeVirtual(key, idx) {
   const d = new Date(key + "T00:00:00");
   const virtuals = getVirtualTasksForDate(d);
   const v = virtuals[idx];
-  if (!v) return;
+  if (!v) return null;
   const day = getDay(key);
-  day.tasks.push({ text: v.text, status: "active", priority: "normal" });
+  const real = { text: v.text, status: "active", priority: "normal", recurringId: v.__recurringId };
+  day.tasks.push(real);
   sortTasks(day);
   saveData();
+  return real;
 }
 
 function renderStats() {
@@ -1391,14 +1442,15 @@ function buildDayCell(d, todayKey) {
 
   const tasksEl = document.createElement("div");
   tasksEl.className = "tasks";
-  allTasks.forEach((task, idx) => {
-    if (task.__recurringId) {
-      tasksEl.appendChild(buildVirtualTaskEl(task, key, idx, virtuals));
-    } else {
-      const realIdx = day.tasks.indexOf(task);
-      tasksEl.appendChild(buildTaskEl(task, key, realIdx));
-    }
-  });
+  allTasks.forEach((task) => {
+  if (task.__recurringId) {
+    const vIdx = virtuals.findIndex(v => v.__recurringId === task.__recurringId);
+    tasksEl.appendChild(buildVirtualTaskEl(task, key, vIdx));
+  } else {
+    const realIdx = day.tasks.indexOf(task);
+    tasksEl.appendChild(buildTaskEl(task, key, realIdx));
+  }
+});
   dayEl.appendChild(tasksEl);
 
   dayEl.addEventListener("dragover", (e) => {
@@ -1494,7 +1546,7 @@ function buildTaskEl(task, key, idx) {
   taskEl.append(prioBtn, statusBtns, span, del);
   return taskEl;
 }
-function buildVirtualTaskEl(task, key, vIdx, virtuals) {
+function buildVirtualTaskEl(task, key, vIdx) {
   const taskEl = document.createElement("div");
   taskEl.className = "task prio-normal";
   taskEl.style.opacity = "0.85";
@@ -1515,14 +1567,15 @@ function buildVirtualTaskEl(task, key, vIdx, virtuals) {
   doneBtn.textContent = "✅";
   doneBtn.title = "Выполнено (создаст реальную задачу)";
   doneBtn.onclick = () => {
-    materializeVirtual(key, vIdx);
-    // После материализации найдём реальную задачу и поставим done
-    const day = getDay(key);
-    const last = day.tasks[day.tasks.length - 1];
-    if (last && last.text === task.text) last.status = "done";
-    sortTasks(day);
-    saveData(); render(); updateOverdueBadge();
-  };
+  const real = materializeVirtual(key, vIdx);
+  if (real) {
+    real.status = "done";
+    saveData();
+  }
+  render();
+  updateOverdueBadge();
+  if (openPanel === "stats") renderStats();
+};
 
   taskEl.append(recurIcon, span, doneBtn);
   return taskEl;
