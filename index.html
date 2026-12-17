@@ -739,9 +739,8 @@ async function setupPush() {
       return;
     }
     const token = await window.__fb.getToken(window.__fb.messaging, {
-      vapidKey: VAPID_KEY,
-      serviceWorkerRegistration: await navigator.serviceWorker.getRegistration()
-    });
+  vapidKey: VAPID_KEY
+});
     if (token) {
       await window.__fb.set(
         window.__fb.ref(window.__fb.db, `users/${currentUser.uid}/fcmToken`),
@@ -770,6 +769,7 @@ function initFirebase() {
     if (user) {
       setSyncStatus("syncing", "Подключение…");
       cloudRef = window.__fb.ref(fbDb, `users/${user.uid}/diary`);
+      setupPush();
 
       unsubscribeCloud = window.__fb.onValue(cloudRef, (snapshot) => {
         const cloudData = snapshot.val();
@@ -802,7 +802,6 @@ function initFirebase() {
         maybeShowReminder();
         maybeMonthlyBackup();
         setSyncStatus("online", "Синхронизировано");
-        setupPush();
         isSyncingFromCloud = false;
       }, (err) => {
         console.error("Ошибка чтения:", err);
