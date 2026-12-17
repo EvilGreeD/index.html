@@ -734,7 +734,7 @@ async function setupPush() {
   if (!currentUser || !window.__fb.messaging) return;
   try {
     if (Notification.permission === "denied") {
-      alert("Уведомления заблокированы в настройках браузера. Разрешите их вручную в настройках сайта.");
+      alert("Уведомления заблокированы. Разрешите их в настройках сайта.");
       return;
     }
 
@@ -746,11 +746,16 @@ async function setupPush() {
       return;
     }
 
-    // Путь к файлу и scope указываем относительно подпапки /index.html/
-    const swReg = await navigator.serviceWorker.register("./firebase-messaging-sw.js", {
-      scope: "./firebase-cloud-messaging-push-scope"
-    });
+    // 1. Регистрируем SW с правильным scope для подпапки
+    const swReg = await navigator.serviceWorker.register(
+      "./firebase-messaging-sw.js",
+      { scope: "./firebase-cloud-messaging-push-scope" }
+    );
 
+    // 2. Ждём, пока Service Worker полностью активируется
+    await navigator.serviceWorker.ready;
+
+    // 3. Только теперь запрашиваем токен
     const token = await window.__fb.getToken(window.__fb.messaging, {
       vapidKey: VAPID_KEY,
       serviceWorkerRegistration: swReg
