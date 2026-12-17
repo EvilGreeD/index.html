@@ -581,6 +581,9 @@ import {
   getDatabase, ref, set, onValue, enableLogging,
   goOnline, goOffline
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+  import {
+  getMessaging, getToken, onMessage
+} from "https://www.gstatic.com/firebasejs/10.7.1/firebase-messaging.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCDAWPfVh-IjEWQNC_ZfmP9fiGRL8RYadQ",
@@ -598,10 +601,12 @@ const db = getDatabase(app);
 const provider = new GoogleAuthProvider();
 
 // Экспортируем ВСЁ нужное в window, чтобы обычный <script> мог пользоваться
+const messaging = getMessaging(app);
 window.__fb = {
-  auth, db, provider,
+  auth, db, provider, messaging,
   signInWithPopup, onAuthStateChanged, signOut,
-  ref, set, onValue, goOnline, goOffline
+  ref, set, onValue, goOnline, goOffline,
+  getToken, onMessage
 };
 window.__fbReady = true;
 window.dispatchEvent(new Event("fb-ready"));
@@ -723,7 +728,31 @@ function handleAuth() {
     });
   }
 }
+const VAPID_KEY = "BEGcK9_R44D6XHRCxBPFWIv3mP1iZbxsn2ez6r9ikl9euYYag7VjjXGxim0FdfA2PP24qa2dX2lS30PHMsePkuA";
 
+async function setupPush() {
+  if (!currentUser || !window.__fb.messaging) return;
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+      console.log("Уведомления не разрешены");
+      return;
+    }
+    const token = await window.__fb.getToken(window.__fb.messaging, {
+      vapidKey: VAPID_KEY,
+      serviceWorkerRegistration: await navigator.serviceWorker.getRegistration()
+    });
+    if (token) {
+      await window.__fb.set(
+        window.__fb.ref(window.__fb.db, `users/${currentUser.uid}/fcmToken`),
+        token
+      );
+      console.log("FCM токен сохранён");
+    }
+  } catch (err) {
+    console.error("Ошибка setupPush:", err);
+  }
+}
 function initFirebase() {
   fbAuth = window.__fb.auth;
   fbDb = window.__fb.db;
@@ -773,6 +802,7 @@ function initFirebase() {
         maybeShowReminder();
         maybeMonthlyBackup();
         setSyncStatus("online", "Синхронизировано");
+        setupPush();
         isSyncingFromCloud = false;
       }, (err) => {
         console.error("Ошибка чтения:", err);
