@@ -738,9 +738,16 @@ async function setupPush() {
       console.log("Уведомления не разрешены");
       return;
     }
+
+    const swReg = await navigator.serviceWorker.register("/firebase-messaging-sw.js", {
+      scope: "/firebase-cloud-messaging-push-scope"
+    });
+
     const token = await window.__fb.getToken(window.__fb.messaging, {
-  vapidKey: VAPID_KEY
-});
+      vapidKey: VAPID_KEY,
+      serviceWorkerRegistration: swReg
+    });
+
     if (token) {
       await window.__fb.set(
         window.__fb.ref(window.__fb.db, `users/${currentUser.uid}/fcmToken`),
