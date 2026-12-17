@@ -733,14 +733,22 @@ const VAPID_KEY = "BEGcK9_R44D6XHRCxBPFWIv3mP1iZbxsn2ez6r9ikl9euYYag7VjjXGxim0Fd
 async function setupPush() {
   if (!currentUser || !window.__fb.messaging) return;
   try {
-    const permission = await Notification.requestPermission();
+    if (Notification.permission === "denied") {
+      alert("Уведомления заблокированы в настройках браузера. Разрешите их вручную в настройках сайта.");
+      return;
+    }
+
+    const permission = Notification.permission === "granted"
+      ? "granted"
+      : await Notification.requestPermission();
     if (permission !== "granted") {
       console.log("Уведомления не разрешены");
       return;
     }
 
-    const swReg = await navigator.serviceWorker.register("/firebase-messaging-sw.js", {
-      scope: "/firebase-cloud-messaging-push-scope"
+    // Путь к файлу и scope указываем относительно подпапки /index.html/
+    const swReg = await navigator.serviceWorker.register("./firebase-messaging-sw.js", {
+      scope: "./firebase-cloud-messaging-push-scope"
     });
 
     const token = await window.__fb.getToken(window.__fb.messaging, {
@@ -759,6 +767,8 @@ async function setupPush() {
     console.error("Ошибка setupPush:", err);
   }
 }
+
+  
 function initFirebase() {
   fbAuth = window.__fb.auth;
   fbDb = window.__fb.db;
