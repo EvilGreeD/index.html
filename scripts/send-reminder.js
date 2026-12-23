@@ -1,9 +1,10 @@
-const admin = require("firebase-admin");
+const { initializeApp, cert } = require("firebase-admin/app");
+const { getDatabase } = require("firebase-admin/database");
 
 const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
 
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
+initializeApp({
+  credential: cert(serviceAccount),
   databaseURL: "https://diadry-default-rtdb.europe-west1.firebasedatabase.app"
 });
 
@@ -16,11 +17,11 @@ function getTodayInTz(tz) {
     year: "numeric",
     month: "2-digit",
     day: "2-digit"
-  }).format(now); // YYYY-MM-DD
+  }).format(now);
 
   const [y, m, d] = dateStr.split("-").map(Number);
   const utcDate = new Date(Date.UTC(y, m - 1, d));
-  const dow = utcDate.getUTCDay() || 7; // 1=Пн ... 7=Вс
+  const dow = utcDate.getUTCDay() || 7;
   return { dateStr, dow };
 }
 
@@ -30,7 +31,7 @@ function toArray(val) {
 }
 
 async function main() {
-  const db = admin.database();
+  const db = getDatabase();
   const usersSnap = await db.ref("users").once("value");
   const users = usersSnap.val() || {};
 
@@ -55,13 +56,8 @@ async function main() {
       return days.includes(dow);
     });
 
-    // Исключаем уже выполненные/проваленные сегодня повторяющиеся задачи
     const pendingToday = tasksToday.filter((r) => {
       const doneOrFailed = dayTasks.some(
-        (t) =>
-          (t.recurringId && t.recurringId === r.id) ||
-          (!t.recurringId && t.text === r.text)
-      ) && dayTasks.some(
         (t) =>
           ((t.recurringId && t.recurringId === r.id) || (!t.recurringId && t.text === r.text)) &&
           (t.status === "done" || t.status === "failed")
@@ -75,7 +71,9 @@ async function main() {
     const body = names.length > 220 ? names.slice(0, 217) + "…" : names;
 
     try {
-      await admin.messaging().send({
+      // Отправка через FCM HTTP v1 API
+      const { getMessaging } = require("firebase-admin/messaging");
+      await getMessaging().send({
         token,
         notification: {
           title: "📔 Задачи на сегодня",
