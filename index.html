@@ -400,7 +400,8 @@
     margin-bottom: 6px; font-weight: 600;
   }
   .form-field input[type="text"],
-  .form-field input[type="date"] {
+  .form-field input[type="date"],
+  .form-field input[type="time"] {
     width: 100%; padding: 9px 10px; border: 1px solid var(--border-strong);
     border-radius: 8px; font-size: 14px; background: var(--panel-bg); color: var(--text);
     font-family: inherit;
@@ -550,6 +551,27 @@
   </div>
 </div>
 
+  <div class="modal-overlay" id="reminderOverlay">
+  <div class="modal" style="max-width:340px">
+    <div class="modal-header">
+      <h2>⏰ Уведомление</h2>
+      <button class="close-btn" onclick="closeReminderModal()">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-field">
+        <label>Время (ЧЧ:ММ)</label>
+        <input type="time" id="reminderTimeInput">
+      </div>
+      <div class="form-error" id="reminderError"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="secondary" onclick="clearReminder()">Убрать</button>
+      <button class="secondary" onclick="closeReminderModal()">Отмена</button>
+      <button onclick="saveReminder()">Сохранить</button>
+    </div>
+  </div>
+</div>
+  
 <div class="forgotten-overlay" id="forgottenOverlay">
   <div class="forgotten-modal">
     <div class="forgotten-header">
@@ -646,7 +668,17 @@ function loadData() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { days: {}, notes: "", monthNotes: {}, recurring: [], settings: {} };
-    const parsed = JSON.parse(raw);
+       const parsed = JSON.parse(raw);
+    if (parsed.days) {
+      for (const key in parsed.days) {
+        const day = parsed.days[key];
+        if (day && Array.isArray(day.tasks)) {
+          day.tasks.forEach((t, i) => {
+            if (t && !t.id) t.id = "task_" + key + "_" + i + "_" + Math.random().toString(36).slice(2, 6);
+          });
+        }
+      }
+    }
     return {
       days: parsed.days || {},
       notes: typeof parsed.notes === "string" ? parsed.notes : "",
@@ -933,7 +965,7 @@ function sortTasks(day) {
 function addTask(key, text) {
   text = text.trim();
   if (!text) return;
-  getDay(key).tasks.push({ text, status: "active", priority: "normal" });
+  getDay(key).tasks.push({ id: "task_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6), text, status: "active", priority: "normal" });
   sortTasks(getDay(key));
   saveData(); render();
 }
@@ -955,6 +987,12 @@ function setPriority(key, idx) {
 function removeTask(key, idx) {
   const task = getDay(key).tasks[idx];
   if (!task) return;
+    if (task.recurringId) {
+    task.status = "deleted";
+    saveData(); render(); updateOverdueBadge();
+    if (openPanel === "stats") renderStats();
+    return;
+  }
   lastDeleted = {
     dateKey: key,
     task: JSON.parse(JSON.stringify(task)),
@@ -1061,6 +1099,68 @@ function syncNotesText() {
 }
 
 // ===== Повторяющиеся задачи =====
+let reminderTarget = null;
+
+function openReminderModal(target) {
+  reminderTarget = target;
+  let time = "";
+  if (target.recId) {
+    const rec = data.recurring.find(r => r.id === target.recId);
+    time = rec?.reminderTime || "";
+  } else if (target.key != null && target.idx != null) {
+    const t = data.days[target.key]?.tasks[target.idx];
+    time = t?.reminderTime || "";
+  }
+  document.getElementById("reminderTimeInput").value = time;
+  document.getElementById("reminderError").textContent = "";
+  document.getElementById("reminderOverlay").classList.add("open");
+}
+function closeReminderModal() {
+  document.getElementById("reminderOverlay").classList.remove("open");
+  reminderTarget = null;
+}
+function applyReminder(val) {
+  if (!reminderTarget) return;
+  if (reminderTarget.recId) {
+    const rec = data.recurring.find(r => r.id === reminderTarget.recId);
+    if (rec) rec.reminderTime = val || null;
+  } else {
+    const t = data.days[reminderTarget.key]?.tasks[reminderTarget.idx];
+    if (t) t.reminderTime = val || null;
+  }
+  saveData();
+  resetSentReminder(reminderTarget);
+  render();
+  closeReminderModal();
+}
+function saveReminder() {
+  const val = document.getElementById("reminderTimeInput").value.trim();
+  const err = document.getElementById("reminderError");
+  if (val && !/^\d{2}:\d{2}$/.test(val)) {
+    err.textContent = "Формат ЧЧ:ММ";
+    return;
+  }
+  applyReminder(val);
+}
+function clearReminder() {
+  applyReminder("");
+}
+function resetSentReminder(target) {
+  if (!currentUser) return;
+  const todayKey = dateKey(new Date());
+  let sentKey;
+  if (target.recId) sentKey = `rec_${target.recId}`;
+  else {
+    const t = data.days[target.key]?.tasks[target.idx];
+    if (t && t.id) sentKey = `task_${t.id}`;
+  }
+  if (!sentKey) return;
+  window.__fb.set(
+    window.__fb.ref(window.__fb.db, `users/${currentUser.uid}/sentReminders/${todayKey}/${sentKey}`),
+    null
+  ).catch(() => {});
+}
+  
   let editingRecurringId = null;
 
 function startEditRecurring(id) {
@@ -1229,7 +1329,7 @@ function materializeVirtual(key, idx) {
   const v = virtuals[idx];
   if (!v) return null;
   const day = getDay(key);
-  const real = { text: v.text, status: "active", priority: "normal", recurringId: v.__recurringId };
+  const real = { id: "task_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6), text: v.text, status: "active", priority: "normal", recurringId: v.__recurringId };
   day.tasks.push(real);
   sortTasks(day);
   saveData();
@@ -1244,7 +1344,8 @@ function renderStats() {
   for (const key in data.days) {
     const mKey = key.slice(0,7);
     if (!byMonth[mKey]) byMonth[mKey] = { done: 0, failed: 0, active: 0, total: 0 };
-    for (const t of data.days[key].tasks) {
+   for (const t of data.days[key].tasks) {
+      if (t.status === "deleted") continue;
       total++; byMonth[mKey].total++;
       if (t.status === "done") { done++; byMonth[mKey].done++; }
       else if (t.status === "failed") { failed++; byMonth[mKey].failed++; }
@@ -1477,8 +1578,9 @@ function buildDayCell(d, todayKey) {
 
   // Реальные задачи + виртуальные повторяющиеся
   sortTasks(day);
-  const virtuals = getVirtualTasksForDate(d);
-  const allTasks = [...day.tasks, ...virtuals];
+   const virtuals = getVirtualTasksForDate(d);
+  const realTasks = day.tasks.filter(t => t.status !== "deleted");
+  const allTasks = [...realTasks, ...virtuals];
   sortTasks({ tasks: allTasks });
 
   const total = allTasks.length;
@@ -1542,7 +1644,8 @@ function buildDayCell(d, todayKey) {
   dayEl.appendChild(addEl);
   return dayEl;
 }
-function buildTaskEl(task, key, idx) {
+
+  function buildTaskEl(task, key, idx) {
   const status = task.status || "active";
   const prio = task.priority || "normal";
   const taskEl = document.createElement("div");
@@ -1563,7 +1666,17 @@ function buildTaskEl(task, key, idx) {
     taskEl.classList.remove("dragging");
     document.querySelectorAll(".day.drag-over").forEach(el => el.classList.remove("drag-over"));
   });
-
+  const rec = task.recurringId ? data.recurring.find(r => r.id === task.recurringId) : null;
+  const reminderTime = rec ? rec.reminderTime : task.reminderTime;
+  const bellBtn = document.createElement("button");
+  bellBtn.className = "status-btn" + (reminderTime ? " on" : "");
+  bellBtn.textContent = reminderTime ? "🔔" : "🔕";
+  bellBtn.title = reminderTime ? `Уведомление в ${reminderTime}` : "Установить уведомление";
+  bellBtn.onclick = (e) => {
+    e.stopPropagation();
+    openReminderModal({ type: rec ? "rec" : "task", key, idx, recId: rec ? rec.id : null });
+  };
+  
   // Кнопка приоритета
   const prioBtn = document.createElement("button");
   prioBtn.className = "prio-btn prio-" + prio;
@@ -1596,7 +1709,7 @@ function buildTaskEl(task, key, idx) {
   del.title = "Удалить";
   del.onclick = () => removeTask(key, idx);
 
-  taskEl.append(prioBtn, statusBtns, span, del);
+  taskEl.append(prioBtn, bellBtn, statusBtns, span, del);
   return taskEl;
 }
 function buildVirtualTaskEl(task, key, vIdx) {
@@ -1615,6 +1728,17 @@ function buildVirtualTaskEl(task, key, vIdx) {
   span.className = "task-text";
   span.textContent = task.text;
 
+  const rec = data.recurring.find(r => r.id === task.__recurringId);
+  const reminderTime = rec?.reminderTime;
+  const bellBtn = document.createElement("button");
+  bellBtn.className = "status-btn" + (reminderTime ? " on" : "");
+  bellBtn.textContent = reminderTime ? "🔔" : "🔕";
+  bellBtn.title = reminderTime ? `Уведомление в ${reminderTime}` : "Установить уведомление";
+  bellBtn.onclick = (e) => {
+    e.stopPropagation();
+    openReminderModal({ type: "rec", recId: task.__recurringId });
+  };
+
   const doneBtn = document.createElement("button");
   doneBtn.className = "status-btn";
   doneBtn.textContent = "✅";
@@ -1630,7 +1754,27 @@ function buildVirtualTaskEl(task, key, vIdx) {
   if (openPanel === "stats") renderStats();
 };
 
-  taskEl.append(recurIcon, span, doneBtn);
+   const failBtn = document.createElement("button");
+  failBtn.className = "status-btn";
+  failBtn.textContent = "❌";
+  failBtn.title = "Провалено";
+  failBtn.onclick = () => {
+    const real = materializeVirtual(key, vIdx);
+    if (real) { real.status = "failed"; saveData(); }
+    render(); updateOverdueBadge();
+  };
+
+  const delBtn = document.createElement("button");
+  delBtn.className = "task-remove";
+  delBtn.textContent = "×";
+  delBtn.title = "Удалить на этот день";
+  delBtn.onclick = () => {
+    const real = materializeVirtual(key, vIdx);
+    if (real) { real.status = "deleted"; saveData(); }
+    render(); updateOverdueBadge();
+  };
+
+  taskEl.append(recurIcon, bellBtn, span, doneBtn, failBtn, delBtn);
   return taskEl;
 }
 function renderMonth() {
@@ -1657,7 +1801,8 @@ function renderMonth() {
     const cell = document.createElement("div");
     cell.className = "month-cell" + (isToday ? " today" : "") + (isOtherMonth ? " other-month" : "");
     const virtuals = getVirtualTasksForDate(d);
-    const allTasks = [...day.tasks, ...virtuals];
+    const realTasks = day.tasks.filter(t => t.status !== "deleted");
+    const allTasks = [...realTasks, ...virtuals];
     const doneC = allTasks.filter(t => t.status === "done").length;
     const failC = allTasks.filter(t => t.status === "failed").length;
     const head = document.createElement("div");
