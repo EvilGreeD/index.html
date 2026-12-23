@@ -66,7 +66,7 @@ async function main() {
       if (!t.reminderTime) return;
       const [th, tm] = t.reminderTime.split(":").map(Number);
       const taskMinutes = th * 60 + tm;
-      if (nowMinutes < taskMinutes || nowMinutes >= taskMinutes + 15) return;
+      if (nowMinutes < taskMinutes || nowMinutes > taskMinutes + 60) return;
       const sentKey = `task_${t.id || idx}`;
       if (sentToday[sentKey]) return;
       notifications.push({ text: t.text, sentKey });
