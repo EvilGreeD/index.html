@@ -1,5 +1,6 @@
 const { initializeApp, cert } = require("firebase-admin/app");
 const { getDatabase } = require("firebase-admin/database");
+const { getMessaging } = require("firebase-admin/messaging");
 
 const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
 
@@ -17,11 +18,11 @@ function getTodayInTz(tz) {
     year: "numeric",
     month: "2-digit",
     day: "2-digit"
-  }).format(now);
+  }).format(now); // YYYY-MM-DD
 
   const [y, m, d] = dateStr.split("-").map(Number);
   const utcDate = new Date(Date.UTC(y, m - 1, d));
-  const dow = utcDate.getUTCDay() || 7;
+  const dow = utcDate.getUTCDay() || 7; // 1=Пн ... 7=Вс
   return { dateStr, dow };
 }
 
@@ -42,8 +43,18 @@ async function main() {
 
   for (const uid in users) {
     const user = users[uid];
-    const token = user?.fcmToken;
-    if (!token) continue;
+
+    // Собираем токены всех устройств (новый формат fcmTokens + старый fcmToken)
+    const tokens = [];
+    if (user?.fcmToken) tokens.push(user.fcmToken);
+    if (user?.fcmTokens) {
+      for (const id in user.fcmTokens) {
+        const t = user.fcmTokens[id];
+        if (t) tokens.push(t);
+      }
+    }
+    const uniqueTokens = [...new Set(tokens)];
+    if (uniqueTokens.length === 0) continue;
 
     const recurring = toArray(user?.diary?.recurring);
     const dayTasks = toArray(user?.diary?.days?.[todayKey]?.tasks);
@@ -52,13 +63,15 @@ async function main() {
       if (!r || !r.text) return false;
       if (todayKey < r.startDate) return false;
       if (r.endDate && todayKey > r.endDate) return false;
-      const days = toArray(r.days);
+      const days = toArray(r.days).map(Number);
       return days.includes(dow);
     });
 
+    // Исключаем уже выполненные или проваленные задачи на сегодня
     const pendingToday = tasksToday.filter((r) => {
       const doneOrFailed = dayTasks.some(
         (t) =>
+          t &&
           ((t.recurringId && t.recurringId === r.id) || (!t.recurringId && t.text === r.text)) &&
           (t.status === "done" || t.status === "failed")
       );
@@ -70,20 +83,20 @@ async function main() {
     const names = pendingToday.map((t) => t.text).join(", ");
     const body = names.length > 220 ? names.slice(0, 217) + "…" : names;
 
-    try {
-      // Отправка через FCM HTTP v1 API
-      const { getMessaging } = require("firebase-admin/messaging");
-      await getMessaging().send({
-        token,
-        notification: {
-          title: "📔 Задачи на сегодня",
-          body
-        }
-      });
-      sent++;
-      console.log(`Отправлено пользователю ${uid}: ${body}`);
-    } catch (err) {
-      console.error(`Ошибка отправки для ${uid}:`, err.code || err.message);
+    for (const token of uniqueTokens) {
+      try {
+        await getMessaging().send({
+          token,
+          notification: {
+            title: "📔 Задачи на сегодня",
+            body
+          }
+        });
+        sent++;
+        console.log(`Отправлено ${uid} (${token.slice(0, 12)}…): ${body}`);
+      } catch (err) {
+        console.error(`Ошибка отправки ${uid}:`, err.code || err.message);
+      }
     }
   }
 
