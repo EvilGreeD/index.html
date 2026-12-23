@@ -3,7 +3,7 @@ name: Daily Reminder
 on:
   schedule:
     - cron: '*/17 * * * *'   # 08:00 МСК (UTC+3)
-  workflow_dispatch:       # кнопка ручного запуска для теста
+  workflow_dispatch:       # кнопка ручного запуска для теста.
 
 jobs:
   send:
