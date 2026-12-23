@@ -746,27 +746,29 @@ async function setupPush() {
       return;
     }
 
-    // 1. Регистрируем SW с правильным scope для подпапки
     const swReg = await navigator.serviceWorker.register(
       "./firebase-messaging-sw.js",
       { scope: "./firebase-cloud-messaging-push-scope" }
     );
-
-    // 2. Ждём, пока Service Worker полностью активируется
     await navigator.serviceWorker.ready;
 
-    // 3. Только теперь запрашиваем токен
     const token = await window.__fb.getToken(window.__fb.messaging, {
       vapidKey: VAPID_KEY,
       serviceWorkerRegistration: swReg
     });
 
     if (token) {
+      let deviceId = localStorage.getItem("diary_device_id");
+      if (!deviceId) {
+        deviceId = "dev_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+        localStorage.setItem("diary_device_id", deviceId);
+      }
+
       await window.__fb.set(
-        window.__fb.ref(window.__fb.db, `users/${currentUser.uid}/fcmToken`),
+        window.__fb.ref(window.__fb.db, `users/${currentUser.uid}/fcmTokens/${deviceId}`),
         token
       );
-      console.log("FCM токен сохранён");
+      console.log("FCM токен сохранён, deviceId:", deviceId);
     }
   } catch (err) {
     console.error("Ошибка setupPush:", err);
